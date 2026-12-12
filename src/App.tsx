@@ -1,12 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { motion, AnimatePresence } from 'motion/react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { MotionConfig, motion, AnimatePresence } from 'motion/react';
 import {
   BookOpen,
   ChevronDown,
   ChevronRight,
   Clock,
   Flame,
-  Lightbulb,
   LogIn,
   Settings,
   Zap,
@@ -44,21 +43,48 @@ import {
   QuizCardView,
   SkimDemoCardView,
 } from './components/InteractiveCards';
-import { PracticeStageView } from './components/PracticeStageView';
-import { VocabPracticeView } from './components/VocabPracticeView';
-import {
-  DictModal,
-  SelectionPopover,
-  SettingsSheet,
-  StagesSheet,
-  type CloudUserInfo,
-  type SelectionPopState,
-} from './components/SheetsAndModals';
+import type { CloudUserInfo, SelectionPopState } from './components/SheetsAndModals';
 import type { AppState, BandGoal, KeywordItem, Stage, ThemeMode } from './types/ielts';
+
+const PracticeStageView = lazy(() =>
+  import('./components/PracticeStageView').then((m) => ({ default: m.PracticeStageView }))
+);
+const VocabPracticeView = lazy(() =>
+  import('./components/VocabPracticeView').then((m) => ({ default: m.VocabPracticeView }))
+);
+const StagesSheet = lazy(() =>
+  import('./components/SheetsAndModals').then((m) => ({ default: m.StagesSheet }))
+);
+const DictModal = lazy(() =>
+  import('./components/SheetsAndModals').then((m) => ({ default: m.DictModal }))
+);
+const SettingsSheet = lazy(() =>
+  import('./components/SheetsAndModals').then((m) => ({ default: m.SettingsSheet }))
+);
+const SelectionPopover = lazy(() =>
+  import('./components/SheetsAndModals').then((m) => ({ default: m.SelectionPopover }))
+);
+
+const QUIZ_AUTO_ADVANCE_MS = 1450;
+const PRACTICE_AUTO_ADVANCE_MS = 1650;
+
+function ViewLoadingFallback() {
+  return (
+    <div className="w-full max-w-6xl mx-auto flex-1 flex items-center justify-center p-8">
+      <div className="w-7 h-7 rounded-full border-2 border-[var(--accent)] border-t-transparent animate-spin" />
+    </div>
+  );
+}
 
 function getStageMinutes(stage: Stage, goal: BandGoal): number {
   const arr = STRAT_MINS[goal] || [20, 20, 20];
-  const idx = stage.isBoss ? 0 : stage.id === 's13' ? 2 : 1;
+  const idx = stage.passageNumber
+    ? stage.passageNumber - 1
+    : stage.isBoss
+    ? 0
+    : stage.id === 's13'
+    ? 2
+    : 1;
   return arr[idx] * 60;
 }
 
@@ -76,6 +102,7 @@ export default function App() {
   const [navDir, setNavDir] = useState<1 | -1>(1);
   const [chunkCounts, setChunkCounts] = useState<Record<string, number>>({});
   const [hintLevels, setHintLevels] = useState<Record<string, number>>({});
+  const [hintOpen, setHintOpen] = useState(false);
   const [showSummary, setShowSummary] = useState(false);
   const [showVocabPractice, setShowVocabPractice] = useState(false);
   const [vocabFromNext, setVocabFromNext] = useState(false);
@@ -128,6 +155,16 @@ export default function App() {
   }, []);
 
   useEffect(() => () => cancelAutoAdvance(), [cancelAutoAdvance]);
+
+  // Idle-prefetch secondary chunks so Practice & Modals open instantaneously
+  useEffect(() => {
+    const t = window.setTimeout(() => {
+      void import('./components/PracticeStageView');
+      void import('./components/SheetsAndModals');
+      void import('./components/VocabPracticeView');
+    }, 650);
+    return () => window.clearTimeout(t);
+  }, []);
 
   const showToast = useCallback((msg: string) => {
     setToastMsg(msg);
@@ -499,7 +536,7 @@ export default function App() {
         cardIdx: nextStage ? 0 : prev.cardIdx,
       }));
       if (!nextStage) {
-        showToast('Chúc mừng! Bạn đã hoàn thành trọn vẹn 16 chặng IELTS Reading!');
+        showToast(`Chúc mừng! Bạn đã hoàn thành trọn vẹn ${STAGES.length} chặng IELTS Reading!`);
       } else {
         showToast(`Hoàn thành! Chuyển sang ${nextStage.icon} ${nextStage.title}`);
       }
@@ -540,7 +577,7 @@ export default function App() {
         autoAdvanceTimerRef.current = window.setTimeout(() => {
           setAutoAdvancing(false);
           advanceStageOrCard();
-        }, 1350);
+        }, QUIZ_AUTO_ADVANCE_MS);
       } else {
         SFX.error();
       }
@@ -606,7 +643,7 @@ export default function App() {
           } else {
             advanceStageOrCard();
           }
-        }, 1650);
+        }, PRACTICE_AUTO_ADVANCE_MS);
       } else {
         SFX.error();
       }
@@ -624,25 +661,51 @@ export default function App() {
     ]
   );
 
-  // Hint button handler
-  const handleTriggerHint = useCallback(() => {
-    let key: string | null = null;
-    if (card.type === 'quiz') {
-      key = cardKey;
-    } else if (card.type === 'practice' && !showSummary && !showVocabPractice) {
+  // Hint button / popover handlers
+  const activeHintKey = useMemo(() => {
+    if (card.type === 'quiz') return cardKey;
+    if (card.type === 'practice' && !showSummary && !showVocabPractice) {
       const qIdx = Math.min(state.practiceQIdx[stage.id] || 0, card.questions.length - 1);
-      key = card.questions[qIdx]?.id || null;
+      return card.questions[qIdx]?.id || null;
     }
-    if (!key) return;
-    const cur = hintLevels[key] || 0;
+    return null;
+  }, [card, cardKey, showSummary, showVocabPractice, state.practiceQIdx, stage.id]);
+
+  // Auto-close floating hint popover when switching question or card
+  useEffect(() => {
+    setHintOpen(false);
+  }, [activeHintKey]);
+
+  const handleRequestNextHint = useCallback(() => {
+    if (!activeHintKey) return;
+    const cur = hintLevels[activeHintKey] || 0;
     if (cur >= 3) {
       SFX.pop();
+      setHintOpen(true);
       showToast('Đã mở hết cả 3 tầng gợi ý cho câu này rồi nhé!');
       return;
     }
     SFX.hint();
-    setHintLevels((prev) => ({ ...prev, [key!]: cur + 1 }));
-  }, [card, cardKey, showSummary, showVocabPractice, state.practiceQIdx, stage.id, hintLevels, showToast]);
+    setHintLevels((prev) => ({ ...prev, [activeHintKey]: cur + 1 }));
+    setHintOpen(true);
+  }, [activeHintKey, hintLevels, showToast]);
+
+  const handleToggleHintOpen = useCallback(() => {
+    if (!activeHintKey) return;
+    if (hintOpen) {
+      SFX.tap();
+      setHintOpen(false);
+      return;
+    }
+    const cur = hintLevels[activeHintKey] || 0;
+    if (cur === 0) {
+      SFX.hint();
+      setHintLevels((prev) => ({ ...prev, [activeHintKey]: 1 }));
+    } else {
+      SFX.pop();
+    }
+    setHintOpen(true);
+  }, [activeHintKey, hintOpen, hintLevels]);
 
   const handleNextTeachingCard = useCallback(
     (e?: React.MouseEvent<HTMLButtonElement>) => {
@@ -671,6 +734,7 @@ export default function App() {
       if (e.key === 'Escape') {
         setSelPop(null);
         setActiveSheet(null);
+        setHintOpen(false);
         return;
       }
       if (activeSheet) return;
@@ -679,31 +743,22 @@ export default function App() {
       if (e.key === 'ArrowRight' && card.type !== 'practice' && card.type !== 'quiz') {
         handleNextTeachingCard();
       } else if (e.key.toLowerCase() === 'h') {
-        handleTriggerHint();
+        handleRequestNextHint();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeSheet, card.type, handleNextTeachingCard, handleTriggerHint]);
+  }, [activeSheet, card.type, handleNextTeachingCard, handleRequestNextHint]);
 
-  // Bottom dock states
+  // Bottom dock states — ONLY shown on teaching cards (never occupies space during Practice or Quiz!)
   const stageIdx = STAGES.findIndex((s) => s.id === stage.id);
-  const hasHint =
-    card.type === 'quiz' || (card.type === 'practice' && !showSummary && !showVocabPractice);
-  const activeHintCount = (() => {
-    if (card.type === 'quiz') return hintLevels[cardKey] || 0;
-    if (card.type === 'practice') {
-      const qIdx = Math.min(state.practiceQIdx[stage.id] || 0, card.questions.length - 1);
-      return hintLevels[card.questions[qIdx]?.id || ''] || 0;
-    }
-    return 0;
-  })();
+  const activeHintCount = activeHintKey ? hintLevels[activeHintKey] || 0 : 0;
 
   const hasMoreChunks = card.type === 'info' && visibleChunks < card.chunks.length;
   const isFinalCourseCard = stageIdx === STAGES.length - 1 && cardIdx === stage.cards.length - 1;
   const showTeachingNext =
     !showSummary && !showVocabPractice && card.type !== 'practice' && card.type !== 'quiz';
-  const showBottomDock = hasHint || showTeachingNext;
+  const showBottomDock = showTeachingNext;
 
   const progressPct = Math.round(((cardIdx + 1) / stage.cards.length) * 100);
   const timerMins = String(Math.floor(timerSec / 60)).padStart(2, '0');
@@ -740,6 +795,7 @@ export default function App() {
   };
 
   return (
+    <MotionConfig reducedMotion="user">
     <div className="h-dvh w-full overflow-hidden flex flex-col bg-[var(--canvas)] text-[var(--ink)]">
       <ConfettiOverlay />
 
@@ -753,7 +809,7 @@ export default function App() {
               SFX.pop();
               setActiveSheet('stages');
             }}
-            aria-label="Mở lộ trình 16 chặng"
+            aria-label={`Mở lộ trình ${STAGES.length} chặng`}
             className="min-h-[40px] flex-1 sm:flex-initial min-w-0 sm:max-w-xs px-2.5 sm:px-3 py-1 rounded-full bg-[var(--surface-sub)] border border-[var(--line)] hover:border-[var(--accent)] flex items-center gap-1.5 sm:gap-2 transition-colors cursor-pointer"
           >
             <span className="text-sm sm:text-base shrink-0" aria-hidden="true">
@@ -763,8 +819,13 @@ export default function App() {
               <div className="font-display text-xs sm:text-sm font-extrabold text-[var(--ink)] truncate leading-tight">
                 {stage.title}
               </div>
-              <div className="text-[10px] sm:text-[11px] font-mono-num text-[var(--ink-muted)] leading-tight">
-                Thẻ {cardIdx + 1}/{stage.cards.length}
+              <div className="text-[10px] sm:text-[11px] font-mono-num text-[var(--ink-muted)] leading-tight truncate">
+                <span className="hidden sm:inline">
+                  Thẻ {cardIdx + 1}/{stage.cards.length}
+                </span>
+                <span className="sm:hidden">
+                  {cardIdx + 1}/{stage.cards.length} · 🔥{state.streak} · ⚡{state.combo}
+                </span>
               </div>
             </div>
             <ChevronDown className="w-3.5 h-3.5 text-[var(--ink-muted)] shrink-0" />
@@ -921,7 +982,11 @@ export default function App() {
       </header>
 
       {/* ==================== SINGLE-SCREEN CENTRAL STAGE ==================== */}
-      <main className="flex-1 min-h-0 w-full overflow-hidden flex flex-col px-3.5 sm:px-6 pt-3.5 pb-2">
+      <main
+        className={`flex-1 min-h-0 w-full overflow-hidden flex flex-col px-3.5 sm:px-6 pt-3 ${
+          showBottomDock ? 'pb-2' : 'pb-[max(20px,env(safe-area-inset-bottom))]'
+        }`}
+      >
         <AnimatePresence mode="wait" initial={false}>
           <motion.div
             key={`${cardKey}-${showVocabPractice ? 'vocab' : showSummary ? 'sum' : 'main'}`}
@@ -936,109 +1001,118 @@ export default function App() {
             }`}
           >
             {showVocabPractice ? (
-              <VocabPracticeView
-                stage={stage}
-                cardTitle={card.type === 'practice' ? card.title : stage.title}
-                allVocab={state.savedVocab}
-                fromNext={vocabFromNext}
-                onClose={() => {
-                  setShowVocabPractice(false);
-                  setVocabFromNext(false);
-                }}
-                onContinueNext={() => advanceStageOrCard()}
-                onToggleMastered={(word) => {
-                  const low = word.toLowerCase();
-                  setState((prev) => ({
-                    ...prev,
-                    savedVocab: prev.savedVocab.map((v) =>
-                      v.word.toLowerCase() === low ? { ...v, mastered: !v.mastered } : v
-                    ),
-                  }));
-                }}
-                onDeleteVocab={removeVocabWord}
-                onCorrectCelebrate={(label, rect) => {
-                  triggerFloatBadge(
-                    label,
-                    rect ? rect.left + rect.width / 2 : undefined,
-                    rect?.top,
-                    '#059669'
-                  );
-                }}
-              />
+              <Suspense fallback={<ViewLoadingFallback />}>
+                <VocabPracticeView
+                  stage={stage}
+                  cardTitle={card.type === 'practice' ? card.title : stage.title}
+                  allVocab={state.savedVocab}
+                  fromNext={vocabFromNext}
+                  onClose={() => {
+                    setShowVocabPractice(false);
+                    setVocabFromNext(false);
+                  }}
+                  onContinueNext={() => advanceStageOrCard()}
+                  onToggleMastered={(word) => {
+                    const low = word.toLowerCase();
+                    setState((prev) => ({
+                      ...prev,
+                      savedVocab: prev.savedVocab.map((v) =>
+                        v.word.toLowerCase() === low ? { ...v, mastered: !v.mastered } : v
+                      ),
+                    }));
+                  }}
+                  onDeleteVocab={removeVocabWord}
+                  onCorrectCelebrate={(label, rect) => {
+                    triggerFloatBadge(
+                      label,
+                      rect ? rect.left + rect.width / 2 : undefined,
+                      rect?.top,
+                      '#059669'
+                    );
+                  }}
+                />
+              </Suspense>
             ) : card.type === 'practice' ? (
-              <PracticeStageView
-                stage={stage}
-                card={card}
-                qIdx={state.practiceQIdx[stage.id] || 0}
-                answers={state.answers}
-                hintLevel={activeHintCount}
-                passageFontSize={state.passageFontSize}
-                userHighlights={state.passageHighlights[stage.id] || []}
-                stageVocabCount={stageVocabCount}
-                totalVocabCount={state.savedVocab.length}
-                showSummary={showSummary}
-                showTips={state.showTips}
-                autoAdvancing={autoAdvancing}
-                onToggleTips={handleToggleTips}
-                onCancelAutoAdvance={cancelAutoAdvance}
-                onChangeFontSize={(delta) =>
-                  setState((prev) => ({
-                    ...prev,
-                    passageFontSize: Math.min(20, Math.max(13, prev.passageFontSize + delta)),
-                  }))
-                }
-                onAddUserHighlight={(phrase) =>
-                  setState((prev) => {
-                    const cur = prev.passageHighlights[stage.id] || [];
-                    if (cur.includes(phrase)) return prev;
-                    return {
+              <Suspense fallback={<ViewLoadingFallback />}>
+                <PracticeStageView
+                  stage={stage}
+                  card={card}
+                  qIdx={state.practiceQIdx[stage.id] || 0}
+                  answers={state.answers}
+                  hintLevel={activeHintCount}
+                  hintOpen={hintOpen}
+                  passageFontSize={state.passageFontSize}
+                  userHighlights={state.passageHighlights[stage.id] || []}
+                  stageVocabCount={stageVocabCount}
+                  totalVocabCount={state.savedVocab.length}
+                  showSummary={showSummary}
+                  showTips={state.showTips}
+                  autoAdvancing={autoAdvancing}
+                  autoAdvanceMs={PRACTICE_AUTO_ADVANCE_MS}
+                  onToggleHintOpen={handleToggleHintOpen}
+                  onCloseHint={() => setHintOpen(false)}
+                  onRequestNextHint={handleRequestNextHint}
+                  onToggleTips={handleToggleTips}
+                  onCancelAutoAdvance={cancelAutoAdvance}
+                  onChangeFontSize={(delta) =>
+                    setState((prev) => ({
                       ...prev,
-                      passageHighlights: {
-                        ...prev.passageHighlights,
-                        [stage.id]: [...cur, phrase],
-                      },
-                    };
-                  })
-                }
-                onClearUserHighlights={() =>
-                  setState((prev) => ({
-                    ...prev,
-                    passageHighlights: { ...prev.passageHighlights, [stage.id]: [] },
-                  }))
-                }
-                onMoveQ={(delta) => {
-                  cancelAutoAdvance();
-                  setQElapsed(0);
-                  setState((prev) => {
-                    const cur = prev.practiceQIdx[stage.id] || 0;
-                    const next = Math.min(card.questions.length - 1, Math.max(0, cur + delta));
-                    return {
+                      passageFontSize: Math.min(20, Math.max(13, prev.passageFontSize + delta)),
+                    }))
+                  }
+                  onAddUserHighlight={(phrase) =>
+                    setState((prev) => {
+                      const cur = prev.passageHighlights[stage.id] || [];
+                      if (cur.includes(phrase)) return prev;
+                      return {
+                        ...prev,
+                        passageHighlights: {
+                          ...prev.passageHighlights,
+                          [stage.id]: [...cur, phrase],
+                        },
+                      };
+                    })
+                  }
+                  onClearUserHighlights={() =>
+                    setState((prev) => ({
                       ...prev,
-                      practiceQIdx: { ...prev.practiceQIdx, [stage.id]: next },
-                    };
-                  });
-                }}
-                onJumpQ={(idx) => {
-                  cancelAutoAdvance();
-                  setQElapsed(0);
-                  setState((prev) => ({
-                    ...prev,
-                    practiceQIdx: { ...prev.practiceQIdx, [stage.id]: idx },
-                  }));
-                }}
-                onSubmitAnswer={handlePracticeAnswer}
-                onToggleSummary={(show) => {
-                  cancelAutoAdvance();
-                  setShowSummary(show);
-                }}
-                onOpenVocabPractice={() => {
-                  cancelAutoAdvance();
-                  setShowSummary(false);
-                  setShowVocabPractice(true);
-                  setVocabFromNext(false);
-                }}
-                onTextSelectionInPassage={handlePassageSelection}
-              />
+                      passageHighlights: { ...prev.passageHighlights, [stage.id]: [] },
+                    }))
+                  }
+                  onMoveQ={(delta) => {
+                    cancelAutoAdvance();
+                    setQElapsed(0);
+                    setState((prev) => {
+                      const cur = prev.practiceQIdx[stage.id] || 0;
+                      const next = Math.min(card.questions.length - 1, Math.max(0, cur + delta));
+                      return {
+                        ...prev,
+                        practiceQIdx: { ...prev.practiceQIdx, [stage.id]: next },
+                      };
+                    });
+                  }}
+                  onJumpQ={(idx) => {
+                    cancelAutoAdvance();
+                    setQElapsed(0);
+                    setState((prev) => ({
+                      ...prev,
+                      practiceQIdx: { ...prev.practiceQIdx, [stage.id]: idx },
+                    }));
+                  }}
+                  onSubmitAnswer={handlePracticeAnswer}
+                  onToggleSummary={(show) => {
+                    cancelAutoAdvance();
+                    setShowSummary(show);
+                  }}
+                  onOpenVocabPractice={() => {
+                    cancelAutoAdvance();
+                    setShowSummary(false);
+                    setShowVocabPractice(true);
+                    setVocabFromNext(false);
+                  }}
+                  onTextSelectionInPassage={handlePassageSelection}
+                />
+              </Suspense>
             ) : (
               <div className="w-full max-w-2xl mx-auto p-5 sm:p-7 rounded-3xl bg-[var(--surface)] border border-[var(--line)] shadow-sm">
                 {card.type === 'info' && (
@@ -1057,6 +1131,13 @@ export default function App() {
                     card={card}
                     quizRecord={state.quizDone[cardKey]}
                     hintLevel={hintLevels[cardKey] || 0}
+                    hintOpen={hintOpen}
+                    autoAdvancing={autoAdvancing}
+                    autoAdvanceMs={QUIZ_AUTO_ADVANCE_MS}
+                    onCancelAutoAdvance={cancelAutoAdvance}
+                    onToggleHintOpen={handleToggleHintOpen}
+                    onCloseHint={() => setHintOpen(false)}
+                    onRequestNextHint={handleRequestNextHint}
                     onAnswer={handleQuickQuizAnswer}
                   />
                 )}
@@ -1069,41 +1150,27 @@ export default function App() {
         </AnimatePresence>
       </main>
 
-      {/* ==================== BOTTOM ACTION DOCK (Clean, Centered, Generous Safe Margin) ==================== */}
+      {/* ==================== BOTTOM ACTION DOCK (Teaching Cards Only) ==================== */}
       {showBottomDock && (
         <footer className="shrink-0 z-30 px-3 sm:px-6 pt-2 pb-[max(24px,env(safe-area-inset-bottom))]">
           <div className="flex items-center justify-center">
-            {hasHint ? (
-              <motion.button
-                type="button"
-                whileHover={{ y: -1 }}
-                whileTap={{ scale: 0.96 }}
-                transition={{ type: 'spring', stiffness: 450, damping: 28 }}
-                onClick={handleTriggerHint}
-                className="inline-flex items-center gap-2 min-h-[46px] px-6 rounded-full bg-[var(--surface)]/95 backdrop-blur-md border border-amber-500/45 text-amber-700 dark:text-amber-300 text-sm font-bold shadow-lg shadow-black/[0.05] dark:shadow-black/35 cursor-pointer whitespace-nowrap"
-              >
-                <Lightbulb className="w-4 h-4 shrink-0 text-amber-500" />
-                <span>Gợi ý {activeHintCount > 0 ? `(${activeHintCount}/3)` : ''}</span>
-              </motion.button>
-            ) : (
-              <motion.button
-                type="button"
-                whileHover={{ y: -1 }}
-                whileTap={{ scale: 0.96 }}
-                transition={{ type: 'spring', stiffness: 450, damping: 28 }}
-                onClick={handleNextTeachingCard}
-                className="inline-flex items-center gap-1.5 min-h-[46px] px-7 rounded-full bg-[var(--accent)] text-white text-sm font-extrabold shadow-lg shadow-[#007AFF]/25 cursor-pointer whitespace-nowrap"
-              >
-                <span>
-                  {hasMoreChunks
-                    ? `Đọc tiếp (${visibleChunks}/${card.chunks.length})`
-                    : isFinalCourseCard
-                    ? 'Xem lộ trình 16 chặng'
-                    : 'Tiếp theo'}
-                </span>
-                <ChevronRight className="w-4 h-4 shrink-0" />
-              </motion.button>
-            )}
+            <motion.button
+              type="button"
+              whileHover={{ y: -1 }}
+              whileTap={{ scale: 0.96 }}
+              transition={{ type: 'spring', stiffness: 450, damping: 28 }}
+              onClick={handleNextTeachingCard}
+              className="inline-flex items-center gap-1.5 min-h-[46px] px-7 rounded-full bg-[var(--accent)] text-white text-sm font-extrabold shadow-lg shadow-[#007AFF]/25 cursor-pointer whitespace-nowrap"
+            >
+              <span>
+                {hasMoreChunks
+                  ? `Đọc tiếp (${visibleChunks}/${card.chunks.length})`
+                  : isFinalCourseCard
+                  ? `Xem lộ trình ${STAGES.length} chặng`
+                  : 'Tiếp theo'}
+              </span>
+              <ChevronRight className="w-4 h-4 shrink-0" />
+            </motion.button>
           </div>
         </footer>
       )}
@@ -1124,103 +1191,111 @@ export default function App() {
       </AnimatePresence>
 
       {/* ==================== SHEETS, MODALS & SELECTION TRANSLATOR ==================== */}
-      <StagesSheet
-        open={activeSheet === 'stages'}
-        onClose={() => setActiveSheet(null)}
-        state={state}
-        stats={stats}
-        onSelectStage={(stageId) => {
-          cancelAutoAdvance();
-          setNavDir(1);
-          setShowSummary(false);
-          setShowVocabPractice(false);
-          setVocabFromNext(false);
-          setState((prev) => ({ ...prev, stageId, cardIdx: 0 }));
-        }}
-        onJumpWrongQuestion={(stageId, targetCardIdx, qIdx) => {
-          cancelAutoAdvance();
-          setNavDir(1);
-          setShowSummary(false);
-          setShowVocabPractice(false);
-          setState((prev) => ({
-            ...prev,
-            stageId,
-            cardIdx: targetCardIdx,
-            practiceQIdx: { ...prev.practiceQIdx, [stageId]: qIdx },
-          }));
-        }}
-      />
+      <Suspense fallback={null}>
+        <StagesSheet
+          open={activeSheet === 'stages'}
+          onClose={() => setActiveSheet(null)}
+          state={state}
+          stats={stats}
+          onSelectStage={(stageId) => {
+            cancelAutoAdvance();
+            setNavDir(1);
+            setShowSummary(false);
+            setShowVocabPractice(false);
+            setVocabFromNext(false);
+            setState((prev) => ({ ...prev, stageId, cardIdx: 0 }));
+          }}
+          onJumpWrongQuestion={(stageId, targetCardIdx, qIdx) => {
+            cancelAutoAdvance();
+            setNavDir(1);
+            setShowSummary(false);
+            setShowVocabPractice(false);
+            setState((prev) => ({
+              ...prev,
+              stageId,
+              cardIdx: targetCardIdx,
+              practiceQIdx: { ...prev.practiceQIdx, [stageId]: qIdx },
+            }));
+          }}
+        />
 
-      <DictModal
-        open={activeSheet === 'dict'}
-        onClose={() => setActiveSheet(null)}
-        initialQuery={dictPrefill}
-        stage={stage}
-        cardIdx={cardIdx}
-        savedVocab={state.savedVocab}
-        onSaveVocab={saveVocabWord}
-        onSaveKeyword={(item: KeywordItem) => {
-          setState((prev) => ({ ...prev, keywords: [item, ...prev.keywords] }));
-        }}
-      />
+        <DictModal
+          open={activeSheet === 'dict'}
+          onClose={() => setActiveSheet(null)}
+          initialQuery={dictPrefill}
+          stage={stage}
+          cardIdx={cardIdx}
+          savedVocab={state.savedVocab}
+          onSaveVocab={saveVocabWord}
+          onSaveKeyword={(item: KeywordItem) => {
+            setState((prev) => ({ ...prev, keywords: [item, ...prev.keywords] }));
+          }}
+        />
 
-      <SettingsSheet
-        open={activeSheet === 'settings'}
-        onClose={() => setActiveSheet(null)}
-        state={state}
-        user={cloudUser}
-        authBusy={authBusy}
-        syncStatus={syncStatus}
-        onGoogleSignIn={() => void handleGoogleSignIn()}
-        onGoogleSignOut={() => void handleGoogleSignOut()}
-        onSyncNow={() => void handleSyncNow()}
-        onToggleSound={() => {
-          setState((prev) => {
-            const next = !prev.sound;
-            setSoundEnabled(next);
-            if (next) SFX.pop();
-            return { ...prev, sound: next };
-          });
-        }}
-        onToggleTips={handleToggleTips}
-        onSetTheme={(theme: ThemeMode) => setState((prev) => ({ ...prev, theme }))}
-        onSetBandGoal={(bandGoal: BandGoal) => setState((prev) => ({ ...prev, bandGoal }))}
-        onAddKeyword={(item: KeywordItem) =>
-          setState((prev) => ({ ...prev, keywords: [item, ...prev.keywords] }))
-        }
-        onDeleteKeyword={(idx: number) =>
-          setState((prev) => ({
-            ...prev,
-            keywords: prev.keywords.filter((_, i) => i !== idx),
-          }))
-        }
-        onExportJSON={handleExportJSON}
-        onImportJSON={handleImportJSON}
-        onResetAll={() => {
-          cancelAutoAdvance();
-          SFX.pop();
-          setChunkCounts({});
-          setHintLevels({});
-          setShowSummary(false);
-          setShowVocabPractice(false);
-          setState(createDefaultState());
-          showToast('Đã đặt lại toàn bộ tiến độ học!');
-        }}
-      />
+        <SettingsSheet
+          open={activeSheet === 'settings'}
+          onClose={() => setActiveSheet(null)}
+          state={state}
+          user={cloudUser}
+          authBusy={authBusy}
+          syncStatus={syncStatus}
+          onGoogleSignIn={() => void handleGoogleSignIn()}
+          onGoogleSignOut={() => void handleGoogleSignOut()}
+          onSyncNow={() => void handleSyncNow()}
+          onToggleSound={() => {
+            setState((prev) => {
+              const next = !prev.sound;
+              setSoundEnabled(next);
+              if (next) SFX.pop();
+              return { ...prev, sound: next };
+            });
+          }}
+          onToggleTips={handleToggleTips}
+          onSetTheme={(theme: ThemeMode) => setState((prev) => ({ ...prev, theme }))}
+          onSetBandGoal={(bandGoal: BandGoal) => setState((prev) => ({ ...prev, bandGoal }))}
+          onAddKeyword={(item: KeywordItem) =>
+            setState((prev) => ({ ...prev, keywords: [item, ...prev.keywords] }))
+          }
+          onDeleteKeyword={(idx: number) =>
+            setState((prev) => ({
+              ...prev,
+              keywords: prev.keywords.filter((_, i) => i !== idx),
+            }))
+          }
+          onExportJSON={handleExportJSON}
+          onImportJSON={handleImportJSON}
+          onResetAll={() => {
+            cancelAutoAdvance();
+            SFX.pop();
+            setChunkCounts({});
+            setHintLevels({});
+            setShowSummary(false);
+            setShowVocabPractice(false);
+            setState(createDefaultState());
+            showToast('Đã đặt lại toàn bộ tiến độ học!');
+          }}
+        />
 
-      <SelectionPopover
-        pop={selPop}
-        onClose={() => setSelPop(null)}
-        onDiscard={(word) => {
-          SFX.pop();
-          removeVocabWord(word);
-          setSelPop(null);
-        }}
-        onOpenFullDict={(word) => {
-          setDictPrefill(word);
-          setActiveSheet('dict');
-        }}
-      />
+        <SelectionPopover
+          pop={selPop}
+          onClose={() => {
+            window.getSelection()?.removeAllRanges();
+            setSelPop(null);
+          }}
+          onDiscard={(word) => {
+            SFX.pop();
+            removeVocabWord(word);
+            window.getSelection()?.removeAllRanges();
+            setSelPop(null);
+          }}
+          onOpenFullDict={(word) => {
+            window.getSelection()?.removeAllRanges();
+            setDictPrefill(word);
+            setActiveSheet('dict');
+          }}
+        />
+      </Suspense>
     </div>
+    </MotionConfig>
   );
 }

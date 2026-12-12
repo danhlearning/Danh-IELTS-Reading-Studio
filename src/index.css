@@ -48,6 +48,23 @@
   .dark body {
     letter-spacing: 0.008em;
   }
+
+  button,
+  a,
+  select,
+  input,
+  [role='button'] {
+    touch-action: manipulation;
+  }
+
+  button:focus-visible,
+  a:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  [role='button']:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
 }
 
 .font-display {
@@ -278,7 +295,11 @@ mark.user-hl {
   transform: rotateY(180deg);
 }
 
-/* Clean Scrollbars */
+/* Clean Scrollbars + Scroll Containment */
+.thin-scroll {
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
 .thin-scroll::-webkit-scrollbar {
   width: 6px;
   height: 6px;

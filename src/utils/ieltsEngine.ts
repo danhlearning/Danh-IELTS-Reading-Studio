@@ -214,6 +214,12 @@ export function countWordsBookRule(str: string): number {
   return str.trim().split(/\s+/).filter(Boolean).length;
 }
 
+export function extractOptionKey(opt: string): string {
+  const trimmed = (opt || '').trim();
+  const match = trimmed.match(/^([A-Za-z0-9]+)\./);
+  return match ? match[1] : trimmed.charAt(0);
+}
+
 export function evaluateAnswer(
   card: Pick<PracticeCard, 'wordLimit' | 'allowNumber'>,
   qItem: PracticeQuestion,

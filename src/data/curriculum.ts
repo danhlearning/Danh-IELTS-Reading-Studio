@@ -1,5 +1,6 @@
 // Extracted & typed from https://github.com/DanhHumanInterior/Danh-IELTS-Reading.git
 import type { PrefixItem, Stage } from "../types/ielts";
+import { EXTRA_READING_STAGES } from "./extraReadings";
 
 export const PREFIXES: PrefixItem[] = [
   {
@@ -1984,5 +1985,6 @@ export const STAGES: Stage[] = [
         ]
       }
     ]
-  }
+  },
+  ...EXTRA_READING_STAGES
 ];

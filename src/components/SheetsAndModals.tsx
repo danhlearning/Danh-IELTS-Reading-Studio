@@ -73,10 +73,10 @@ function SheetShell({ open, title, onClose, children }: SheetShellProps) {
           className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
         >
           <motion.div
-            initial={{ opacity: 0, y: 36, scale: 0.98 }}
+            initial={{ opacity: 0, y: 28, scale: 0.985 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 24, scale: 0.98 }}
-            transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
+            exit={{ opacity: 0, y: 18, scale: 0.985 }}
+            transition={{ type: 'spring', stiffness: 420, damping: 34, mass: 0.85 }}
             className="w-full sm:max-w-xl max-h-[86dvh] flex flex-col overflow-hidden rounded-t-3xl sm:rounded-3xl bg-[var(--surface)] border border-[var(--line)] shadow-2xl"
           >
             {/* Mobile Drag Handle */}
@@ -127,19 +127,34 @@ export function StagesSheet({
   onJumpWrongQuestion,
 }: StagesSheetProps) {
   const [tab, setTab] = useState<'roadmap' | 'mistakes'>('roadmap');
+  const [roadmapFilter, setRoadmapFilter] = useState<'all' | 'core' | 'extra'>('all');
+
+  const practicePassageCount = useMemo(
+    () => STAGES.filter((st) => st.cards.some((c) => c.type === 'practice')).length,
+    []
+  );
+  const extraStageCount = useMemo(
+    () => STAGES.filter((st) => st.region.includes('Kho đề')).length,
+    []
+  );
 
   const regions = useMemo(() => {
+    const filtered = STAGES.filter((st) => {
+      if (roadmapFilter === 'extra') return st.region.includes('Kho đề');
+      if (roadmapFilter === 'core') return !st.region.includes('Kho đề');
+      return true;
+    });
     const map = new Map<string, Stage[]>();
-    for (const st of STAGES) {
+    for (const st of filtered) {
       const list = map.get(st.region) || [];
       list.push(st);
       map.set(st.region, list);
     }
     return [...map.entries()];
-  }, []);
+  }, [roadmapFilter]);
 
   return (
-    <SheetShell open={open} title="Lộ trình 16 chặng & Năng lực" onClose={onClose}>
+    <SheetShell open={open} title={`Lộ trình ${STAGES.length} chặng & Năng lực`} onClose={onClose}>
       {/* Compact Course Stats Strip (Band · Accuracy · Day Streak · Answer Streak) */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
         <div className="p-3 rounded-2xl bg-[var(--surface-sub)] border border-[var(--line)] text-center">
@@ -194,7 +209,7 @@ export function StagesSheet({
             />
           )}
           <span className="relative z-10">
-            16 Chặng ({stats.completedStageCount}/{stats.totalStages})
+            {STAGES.length} Chặng ({stats.completedStageCount}/{stats.totalStages})
           </span>
         </button>
         <button
@@ -220,6 +235,30 @@ export function StagesSheet({
 
       {tab === 'roadmap' ? (
         <div className="space-y-4">
+          <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-[var(--surface-sub)] border border-[var(--line)]">
+            {[
+              { id: 'all' as const, label: `Tất cả (${STAGES.length})` },
+              { id: 'core' as const, label: `Giáo trình (${STAGES.length - extraStageCount})` },
+              { id: 'extra' as const, label: `Kho đề (${extraStageCount})` },
+            ].map((f) => (
+              <button
+                key={f.id}
+                type="button"
+                onClick={() => {
+                  SFX.tap();
+                  setRoadmapFilter(f.id);
+                }}
+                className={`min-h-[34px] px-2 rounded-lg text-[11px] sm:text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                  roadmapFilter === f.id
+                    ? 'bg-[var(--surface)] text-[var(--accent)] shadow-sm'
+                    : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
+                }`}
+              >
+                {f.label}
+              </button>
+            ))}
+          </div>
+
           {regions.map(([regionName, stages]) => (
             <div key={regionName} className="space-y-2">
               <div className="text-xs font-bold text-[var(--ink-muted)] px-1">{regionName}</div>
@@ -289,7 +328,7 @@ export function StagesSheet({
                 Chưa có câu sai nào cần ôn!
               </div>
               <p className="text-xs text-[var(--ink-muted)] max-w-xs mx-auto">
-                Mọi câu trả lời chưa đúng trong 8 bài Reading sẽ tự động gom về đây để bạn luyện
+                Mọi câu trả lời chưa đúng trong {practicePassageCount} bài Reading sẽ tự động gom về đây để bạn luyện
                 lại siêu nhanh.
               </p>
             </div>
@@ -830,7 +869,7 @@ export function SettingsSheet({
         ) : (
           <div className="space-y-3">
             <p className="text-xs text-[var(--ink-muted)] leading-relaxed">
-              Đăng nhập Google để tự động lưu tiến độ 16 chặng, chuỗi ngày học, từ vựng đã lưu và
+              Đăng nhập Google để tự động lưu tiến độ {STAGES.length} chặng, chuỗi ngày học, từ vựng đã lưu và
               phần highlight bài đọc trên mọi thiết bị.
             </p>
             <button

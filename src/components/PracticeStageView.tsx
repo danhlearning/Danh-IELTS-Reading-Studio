@@ -20,7 +20,7 @@ import {
   Minus,
   Plus,
 } from 'lucide-react';
-import { extractPassageCitation } from '../utils/ieltsEngine';
+import { extractOptionKey, extractPassageCitation } from '../utils/ieltsEngine';
 import { SFX } from '../utils/sfx';
 import type { AnswerRecord, PracticeCard, Stage } from '../types/ielts';
 
@@ -30,6 +30,7 @@ interface PracticeStageViewProps {
   qIdx: number;
   answers: Record<string, AnswerRecord>;
   hintLevel: number;
+  hintOpen: boolean;
   passageFontSize: number;
   userHighlights: string[];
   stageVocabCount: number;
@@ -37,6 +38,10 @@ interface PracticeStageViewProps {
   showSummary: boolean;
   showTips: boolean;
   autoAdvancing?: boolean;
+  autoAdvanceMs?: number;
+  onToggleHintOpen: () => void;
+  onCloseHint: () => void;
+  onRequestNextHint: () => void;
   onToggleTips: () => void;
   onCancelAutoAdvance?: () => void;
   onChangeFontSize: (delta: number) => void;
@@ -77,6 +82,7 @@ export function PracticeStageView({
   qIdx,
   answers,
   hintLevel,
+  hintOpen,
   passageFontSize,
   userHighlights,
   stageVocabCount,
@@ -84,6 +90,10 @@ export function PracticeStageView({
   showSummary,
   showTips,
   autoAdvancing,
+  autoAdvanceMs = 1650,
+  onToggleHintOpen,
+  onCloseHint,
+  onRequestNextHint,
   onToggleTips,
   onCancelAutoAdvance,
   onChangeFontSize,
@@ -101,9 +111,9 @@ export function PracticeStageView({
   const [activeEv, setActiveEv] = useState<string | null>(null);
   const [gapDraft, setGapDraft] = useState('');
   const [qDir, setQDir] = useState(1);
-  const [hintsCollapsed, setHintsCollapsed] = useState(false);
   const [expandFullParagraph, setExpandFullParagraph] = useState(false);
   const passageRef = useRef<HTMLDivElement | null>(null);
+  const touchStartPosRef = useRef<{ x: number; y: number } | null>(null);
 
   const qs = card.questions;
   const safeQIdx = Math.min(Math.max(0, qIdx), qs.length - 1);
@@ -125,12 +135,6 @@ export function PracticeStageView({
     setExpandFullParagraph(false);
   }, [qItem.id, ansRec, qItem.ev]);
 
-  useEffect(() => {
-    if (hintLevel > 0) {
-      setHintsCollapsed(false);
-    }
-  }, [hintLevel, qItem.id]);
-
   // Apply active evidence spotlight inside passage DOM
   useEffect(() => {
     const el = passageRef.current;
@@ -142,12 +146,14 @@ export function PracticeStageView({
     });
   }, [activeEv, card.passage, userHighlights, mobileTab]);
 
-  // Enrich each paragraph HTML with user highlights safely (only outside HTML tags)
+  // Enrich each paragraph HTML with user highlights safely (longest-first to avoid partial tag nesting)
   const renderedParagraphs = useMemo(() => {
+    const ordered = [...userHighlights]
+      .filter((p) => p.length >= 2)
+      .sort((a, b) => b.length - a.length);
     return card.passage.map((para) => {
       let html = para.html;
-      for (const phrase of userHighlights) {
-        if (phrase.length < 2) continue;
+      for (const phrase of ordered) {
         const re = new RegExp(`(?![^<]*>)(${escapeRegExp(phrase)})`, 'gi');
         html = html.replace(re, '<mark class="user-hl">$1</mark>');
       }
@@ -168,7 +174,25 @@ export function PracticeStageView({
     }, 90);
   };
 
+  const handlePassageTouchStart = (e: React.TouchEvent) => {
+    const t = e.touches[0];
+    if (t) {
+      touchStartPosRef.current = { x: t.clientX, y: t.clientY };
+    }
+  };
+
   const handlePassageMouseUp = (e: React.MouseEvent | React.TouchEvent) => {
+    if ('changedTouches' in e && touchStartPosRef.current) {
+      const t = e.changedTouches[0];
+      const dx = t ? Math.abs(t.clientX - touchStartPosRef.current.x) : 0;
+      const dy = t ? Math.abs(t.clientY - touchStartPosRef.current.y) : 0;
+      touchStartPosRef.current = null;
+      // Ignore finger scroll swipes; only trigger selection when text is actually non-collapsed and stationary
+      if (dy > 14 && dy > dx * 1.4) {
+        const selObj = window.getSelection();
+        if (!selObj || selObj.isCollapsed) return;
+      }
+    }
     if (highlightMode) {
       const sel = window.getSelection()?.toString().trim() || '';
       if (sel.length >= 2 && sel.length <= 120) {
@@ -523,6 +547,7 @@ export function PracticeStageView({
 
           <div
             ref={passageRef}
+            onTouchStart={handlePassageTouchStart}
             onMouseUp={handlePassageMouseUp}
             onTouchEnd={handlePassageMouseUp}
             style={{ fontSize: `${passageFontSize}px` }}
@@ -549,21 +574,38 @@ export function PracticeStageView({
           aria-label="Câu hỏi thực hành"
           className={`${
             mobileTab === 'question' ? 'flex' : 'hidden lg:flex'
-          } lg:col-span-5 flex-col min-h-0 rounded-3xl bg-[var(--surface)] border border-[var(--line)] overflow-hidden`}
+          } relative lg:col-span-5 flex-col min-h-0 rounded-3xl bg-[var(--surface)] border border-[var(--line)] overflow-hidden`}
         >
-          {/* Question Number Header + Quick Dots */}
+          {/* Question Number Header + Zero-Footprint Hint Trigger + Quick Arrows */}
           <div className="px-4 py-2.5 border-b border-[var(--line)] flex items-center justify-between gap-2 shrink-0">
-            <div className="flex items-center gap-2">
-              <span className="text-xs font-mono-num font-extrabold text-[var(--accent)]">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="text-xs font-mono-num font-extrabold text-[var(--accent)] shrink-0">
                 Câu {safeQIdx + 1}/{qs.length}
               </span>
-              <span aria-hidden="true" className="text-xs text-[var(--ink-muted)]">·</span>
-              <span className="text-xs text-[var(--ink-muted)] truncate max-w-[140px]">
+              <span aria-hidden="true" className="text-xs text-[var(--ink-muted)] shrink-0">·</span>
+              <span className="text-xs text-[var(--ink-muted)] truncate max-w-[115px] sm:max-w-[140px]">
                 {qItem.tip}
               </span>
             </div>
 
-            <div className="flex items-center gap-1.5">
+            <div className="flex items-center gap-1.5 shrink-0">
+              <motion.button
+                type="button"
+                whileTap={{ scale: 0.94 }}
+                onClick={onToggleHintOpen}
+                aria-label="Mở gợi ý câu hỏi"
+                aria-expanded={hintOpen}
+                title="Gợi ý (phím H)"
+                className={`min-h-[36px] px-2.5 inline-flex items-center justify-center gap-1 rounded-xl border text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                  hintOpen || hintLevel > 0
+                    ? 'bg-amber-500/15 border-amber-500/45 text-amber-700 dark:text-amber-300'
+                    : 'bg-[var(--surface-sub)] border-[var(--line)] text-[var(--ink-muted)] hover:text-amber-600 dark:hover:text-amber-300 hover:border-amber-500/40'
+                }`}
+              >
+                <Lightbulb className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                <span>Gợi ý{hintLevel > 0 ? ` ${hintLevel}/3` : ''}</span>
+              </motion.button>
+
               <button
                 type="button"
                 disabled={safeQIdx === 0}
@@ -592,6 +634,83 @@ export function PracticeStageView({
               </button>
             </div>
           </div>
+
+          {/* Floating Hint Popover Overlay (Zero Layout Shift / Zero Wasted Space) */}
+          <AnimatePresence>
+            {hintOpen && hints.length > 0 && (
+              <>
+                <motion.div
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  exit={{ opacity: 0 }}
+                  onClick={onCloseHint}
+                  className="fixed inset-0 z-20"
+                  aria-hidden="true"
+                />
+                <motion.div
+                  role="region"
+                  aria-label="Bảng gợi ý nổi"
+                  initial={{ opacity: 0, y: 12, scale: 0.96 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={{ opacity: 0, y: 10, scale: 0.96 }}
+                  transition={{ type: 'spring', stiffness: 460, damping: 32 }}
+                  className="absolute bottom-3 left-3 right-3 sm:left-auto sm:right-3 sm:w-[360px] max-h-[58%] z-30 flex flex-col rounded-2xl bg-[var(--surface)]/95 backdrop-blur-xl border border-amber-500/40 shadow-2xl shadow-amber-950/15 dark:shadow-black/60 overflow-hidden"
+                >
+                  <div className="px-3.5 py-2.5 bg-amber-500/12 border-b border-amber-500/20 flex items-center justify-between gap-2 shrink-0">
+                    <span className="inline-flex items-center gap-1.5 text-xs font-bold text-amber-800 dark:text-amber-300">
+                      <Lightbulb className="w-3.5 h-3.5 text-amber-500" />
+                      Gợi ý ({hints.length}/3)
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        SFX.tap();
+                        onCloseHint();
+                      }}
+                      aria-label="Đóng bảng gợi ý"
+                      className="min-h-[28px] min-w-[28px] rounded-lg hover:bg-amber-500/15 inline-flex items-center justify-center text-amber-800 dark:text-amber-300 cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+
+                  <div className="p-3.5 overflow-y-auto thin-scroll space-y-2.5 text-xs sm:text-[13px] text-[var(--ink)]">
+                    {hints.map((h, i) => (
+                      <motion.div
+                        key={i}
+                        initial={{ opacity: 0, y: 6 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        transition={{ type: 'spring', stiffness: 440, damping: 30 }}
+                        className="p-2.5 rounded-xl bg-amber-500/[0.08] border border-amber-500/20 leading-relaxed"
+                      >
+                        <strong className="font-bold text-amber-700 dark:text-amber-300">
+                          Tầng {i + 1}:{' '}
+                        </strong>
+                        <span dangerouslySetInnerHTML={{ __html: formatGapHint(h) }} />
+                      </motion.div>
+                    ))}
+                  </div>
+
+                  <div className="px-3.5 py-2.5 border-t border-[var(--line)] bg-[var(--surface-sub)]/60 flex items-center justify-between gap-2 shrink-0">
+                    {hints.length < 3 ? (
+                      <button
+                        type="button"
+                        onClick={onRequestNextHint}
+                        className="w-full min-h-[36px] px-3 rounded-xl bg-amber-500 text-white text-xs font-bold hover:bg-amber-600 transition-colors cursor-pointer inline-flex items-center justify-center gap-1.5"
+                      >
+                        <Lightbulb className="w-3.5 h-3.5" />
+                        Mở thêm gợi ý ({hints.length + 1}/3)
+                      </button>
+                    ) : (
+                      <span className="w-full text-center text-[11px] font-semibold text-[var(--ink-muted)] py-1">
+                        Đã mở đủ 3 tầng gợi ý cho câu này
+                      </span>
+                    )}
+                  </div>
+                </motion.div>
+              </>
+            )}
+          </AnimatePresence>
 
           {/* Question Status Strip (Interactive Jump Dots) */}
           <div className="px-4 py-2 border-b border-[var(--line)] flex flex-wrap items-center gap-1.5 shrink-0">
@@ -643,60 +762,6 @@ export function PracticeStageView({
                   }}
                 />
 
-                {/* 3-Tier Collapsible Hints */}
-                <AnimatePresence>
-                  {hints.length > 0 && !hintsCollapsed && (
-                    <motion.div
-                      initial={{ opacity: 0, y: -8, scale: 0.985 }}
-                      animate={{ opacity: 1, y: 0, scale: 1 }}
-                      exit={{ opacity: 0, y: -6, scale: 0.985 }}
-                      transition={{ type: 'spring', stiffness: 420, damping: 30 }}
-                      className="p-3.5 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-xs sm:text-sm space-y-2 text-[var(--ink)]"
-                    >
-                      <div className="flex items-center justify-between gap-2 pb-1 border-b border-amber-500/20">
-                        <span className="inline-flex items-center gap-1.5 text-xs font-bold text-amber-700 dark:text-amber-300">
-                          <Lightbulb className="w-3.5 h-3.5 text-amber-500" />
-                          Gợi ý ({hints.length}/3)
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            SFX.tap();
-                            setHintsCollapsed(true);
-                          }}
-                          aria-label="Thu gọn gợi ý"
-                          className="min-h-[26px] px-2 rounded-lg text-[11px] font-semibold text-amber-700/80 dark:text-amber-300/80 hover:bg-amber-500/15 inline-flex items-center gap-1 cursor-pointer"
-                        >
-                          Ẩn
-                          <X className="w-3 h-3" />
-                        </button>
-                      </div>
-                      {hints.map((h, i) => (
-                        <div key={i} className="leading-relaxed">
-                          <strong className="font-bold text-amber-700 dark:text-amber-300">
-                            Tầng {i + 1}:{' '}
-                          </strong>
-                          <span dangerouslySetInnerHTML={{ __html: formatGapHint(h) }} />
-                        </div>
-                      ))}
-                    </motion.div>
-                  )}
-                </AnimatePresence>
-
-                {hints.length > 0 && hintsCollapsed && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      SFX.tap();
-                      setHintsCollapsed(false);
-                    }}
-                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-700 dark:text-amber-300 hover:underline cursor-pointer"
-                  >
-                    <Lightbulb className="w-3.5 h-3.5 text-amber-500" />
-                    Hiện lại {hints.length} gợi ý đã mở
-                  </button>
-                )}
-
                 {/* Input Area by Question Type */}
                 {qItem.type === 'tfng' && (
                   <div className="grid grid-cols-3 gap-2">
@@ -738,8 +803,10 @@ export function PracticeStageView({
                 {qItem.type === 'mc' && qItem.options && (
                   <div className="space-y-2">
                     {qItem.options.map((opt) => {
-                      const letter = opt.trim().charAt(0);
-                      const isCorrectOpt = ansRec && qItem.ans.includes(letter);
+                      const letter = extractOptionKey(opt);
+                      const isCorrectOpt =
+                        ansRec &&
+                        qItem.ans.some((a) => a.toUpperCase() === letter.toUpperCase());
                       const isWrongPicked =
                         ansRec && !ansRec.ok && ansRec.val.toUpperCase() === letter.toUpperCase();
                       let cls =
@@ -872,16 +939,30 @@ export function PracticeStageView({
                               </button>
                             )}
                           </div>
-                          {expandFullParagraph ? (
-                            <p
-                              className="m-0 text-xs sm:text-[13px] leading-relaxed text-[var(--ink)]"
-                              dangerouslySetInnerHTML={{ __html: citation.fullParagraphHtml }}
-                            />
-                          ) : (
-                            <p className="m-0 text-xs sm:text-[13px] leading-relaxed text-[var(--ink)]">
-                              “<mark className="ev-cite">{citation.citedSentence}</mark>”
-                            </p>
-                          )}
+                          <AnimatePresence mode="wait" initial={false}>
+                            {expandFullParagraph ? (
+                              <motion.p
+                                key="full"
+                                initial={{ opacity: 0, y: 4 }}
+                                animate={{ opacity: 1, y: 0 }}
+                                exit={{ opacity: 0, y: -3 }}
+                                transition={{ duration: 0.16 }}
+                                className="m-0 text-xs sm:text-[13px] leading-relaxed text-[var(--ink)]"
+                                dangerouslySetInnerHTML={{ __html: citation.fullParagraphHtml }}
+                              />
+                            ) : (
+                              <motion.p
+                                key="sentence"
+                                initial={{ opacity: 0, y: 4 }}
+                                animate={{ opacity: 1, y: 0 }}
+                                exit={{ opacity: 0, y: -3 }}
+                                transition={{ duration: 0.16 }}
+                                className="m-0 text-xs sm:text-[13px] leading-relaxed text-[var(--ink)]"
+                              >
+                                “<mark className="ev-cite">{citation.citedSentence}</mark>”
+                              </motion.p>
+                            )}
+                          </AnimatePresence>
                         </div>
                       )}
 
@@ -908,7 +989,7 @@ export function PracticeStageView({
                             <motion.div
                               initial={{ scaleX: 0 }}
                               animate={{ scaleX: 1 }}
-                              transition={{ duration: 1.35, ease: 'linear' }}
+                              transition={{ duration: autoAdvanceMs / 1000, ease: 'linear' }}
                               style={{ transformOrigin: 'left center' }}
                               className="w-full h-full bg-emerald-500 rounded-full"
                             />

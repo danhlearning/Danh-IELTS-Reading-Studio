@@ -84,17 +84,31 @@ interface QuizCardViewProps {
   card: QuizCard;
   quizRecord?: QuizRecord;
   hintLevel: number;
+  hintOpen: boolean;
+  autoAdvancing?: boolean;
+  autoAdvanceMs?: number;
+  onCancelAutoAdvance?: () => void;
+  onToggleHintOpen: () => void;
+  onCloseHint: () => void;
+  onRequestNextHint: () => void;
   onAnswer: (optIdx: number, rect?: DOMRect) => void;
 }
 
-export function QuizCardView({ card, quizRecord, hintLevel, onAnswer }: QuizCardViewProps) {
+export function QuizCardView({
+  card,
+  quizRecord,
+  hintLevel,
+  hintOpen,
+  autoAdvancing,
+  autoAdvanceMs = 1450,
+  onCancelAutoAdvance,
+  onToggleHintOpen,
+  onCloseHint,
+  onRequestNextHint,
+  onAnswer,
+}: QuizCardViewProps) {
   const [shakeIdx, setShakeIdx] = useState<number | null>(null);
-  const [hintsCollapsed, setHintsCollapsed] = useState(false);
   const hints = [card.hint1, card.hint2, card.hint3].slice(0, hintLevel);
-
-  useEffect(() => {
-    if (hintLevel > 0) setHintsCollapsed(false);
-  }, [hintLevel, card.question]);
 
   const handlePick = (idx: number, e: React.MouseEvent<HTMLButtonElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
@@ -106,73 +120,112 @@ export function QuizCardView({ card, quizRecord, hintLevel, onAnswer }: QuizCard
   };
 
   return (
-    <div className="w-full max-w-2xl mx-auto flex flex-col gap-4">
+    <div className="relative w-full max-w-2xl mx-auto flex flex-col gap-4">
       <div className="flex items-center justify-between gap-2">
-        <span className="text-xs font-semibold text-[var(--ink-muted)]">{card.badge}</span>
-        {quizRecord?.ok && (
-          <span className="inline-flex items-center gap-1 text-xs font-bold text-[var(--emerald)]">
-            <CheckCircle2 className="w-3.5 h-3.5" />
-            Đã hoàn thành
-          </span>
-        )}
+        <span className="text-xs font-semibold text-[var(--ink-muted)] truncate">
+          {card.badge}
+        </span>
+        <div className="flex items-center gap-2 shrink-0">
+          {quizRecord?.ok && (
+            <span className="inline-flex items-center gap-1 text-xs font-bold text-[var(--emerald)]">
+              <CheckCircle2 className="w-3.5 h-3.5" />
+              Đã xong
+            </span>
+          )}
+          <motion.button
+            type="button"
+            whileTap={{ scale: 0.94 }}
+            onClick={onToggleHintOpen}
+            aria-label="Mở gợi ý câu hỏi"
+            aria-expanded={hintOpen}
+            title="Gợi ý (phím H)"
+            className={`min-h-[34px] px-2.5 inline-flex items-center justify-center gap-1 rounded-xl border text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
+              hintOpen || hintLevel > 0
+                ? 'bg-amber-500/15 border-amber-500/45 text-amber-700 dark:text-amber-300'
+                : 'bg-[var(--surface-sub)] border-[var(--line)] text-[var(--ink-muted)] hover:text-amber-600 dark:hover:text-amber-300 hover:border-amber-500/40'
+            }`}
+          >
+            <Lightbulb className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+            <span>Gợi ý{hintLevel > 0 ? ` ${hintLevel}/3` : ''}</span>
+          </motion.button>
+        </div>
       </div>
+
+      {/* Floating Hint Popover Overlay */}
+      <AnimatePresence>
+        {hintOpen && hints.length > 0 && (
+          <>
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={onCloseHint}
+              className="fixed inset-0 z-20"
+              aria-hidden="true"
+            />
+            <motion.div
+              role="region"
+              aria-label="Bảng gợi ý nổi"
+              initial={{ opacity: 0, y: -8, scale: 0.96 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: -6, scale: 0.96 }}
+              transition={{ type: 'spring', stiffness: 460, damping: 32 }}
+              className="absolute top-10 left-0 right-0 sm:left-auto sm:right-0 sm:w-[360px] z-30 flex flex-col rounded-2xl bg-[var(--surface)]/95 backdrop-blur-xl border border-amber-500/40 shadow-2xl shadow-amber-950/15 dark:shadow-black/60 overflow-hidden"
+            >
+              <div className="px-3.5 py-2.5 bg-amber-500/12 border-b border-amber-500/20 flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-xs font-bold text-amber-800 dark:text-amber-300">
+                  <Lightbulb className="w-3.5 h-3.5 text-amber-500" />
+                  Gợi ý ({hints.length}/3)
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    SFX.tap();
+                    onCloseHint();
+                  }}
+                  aria-label="Đóng bảng gợi ý"
+                  className="min-h-[28px] min-w-[28px] rounded-lg hover:bg-amber-500/15 inline-flex items-center justify-center text-amber-800 dark:text-amber-300 cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+              <div className="p-3.5 space-y-2 text-xs sm:text-[13px] text-[var(--ink)] max-h-[240px] overflow-y-auto thin-scroll">
+                {hints.map((h, i) => (
+                  <div
+                    key={i}
+                    className="p-2.5 rounded-xl bg-amber-500/[0.08] border border-amber-500/20 leading-relaxed"
+                  >
+                    <strong className="font-bold text-amber-700 dark:text-amber-300">
+                      Tầng {i + 1}:{' '}
+                    </strong>
+                    <span dangerouslySetInnerHTML={{ __html: formatInlineGapHint(h) }} />
+                  </div>
+                ))}
+              </div>
+              <div className="px-3.5 py-2.5 border-t border-[var(--line)] bg-[var(--surface-sub)]/60">
+                {hints.length < 3 ? (
+                  <button
+                    type="button"
+                    onClick={onRequestNextHint}
+                    className="w-full min-h-[36px] px-3 rounded-xl bg-amber-500 text-white text-xs font-bold hover:bg-amber-600 transition-colors cursor-pointer inline-flex items-center justify-center gap-1.5"
+                  >
+                    <Lightbulb className="w-3.5 h-3.5" />
+                    Mở thêm gợi ý ({hints.length + 1}/3)
+                  </button>
+                ) : (
+                  <span className="block w-full text-center text-[11px] font-semibold text-[var(--ink-muted)] py-1">
+                    Đã mở đủ 3 tầng gợi ý cho câu này
+                  </span>
+                )}
+              </div>
+            </motion.div>
+          </>
+        )}
+      </AnimatePresence>
 
       <h1 className="font-display text-lg sm:text-xl font-bold text-[var(--ink)] leading-snug text-balance">
         {card.question}
       </h1>
-
-      <AnimatePresence>
-        {hints.length > 0 && !hintsCollapsed && (
-          <motion.div
-            initial={{ opacity: 0, y: -6, scale: 0.985 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: -4 }}
-            transition={{ type: 'spring', stiffness: 420, damping: 30 }}
-            className="p-3.5 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-xs sm:text-sm space-y-1.5 text-[var(--ink)]"
-          >
-            <div className="flex items-center justify-between gap-2 pb-1 border-b border-amber-500/20">
-              <span className="inline-flex items-center gap-1.5 text-xs font-bold text-amber-700 dark:text-amber-300">
-                <Lightbulb className="w-3.5 h-3.5 text-amber-500" />
-                Gợi ý ({hints.length}/3)
-              </span>
-              <button
-                type="button"
-                onClick={() => {
-                  SFX.tap();
-                  setHintsCollapsed(true);
-                }}
-                aria-label="Thu gọn gợi ý"
-                className="min-h-[26px] px-2 rounded-lg text-[11px] font-semibold text-amber-700/80 dark:text-amber-300/80 hover:bg-amber-500/15 inline-flex items-center gap-1 cursor-pointer"
-              >
-                Ẩn
-                <X className="w-3 h-3" />
-              </button>
-            </div>
-            {hints.map((h, i) => (
-              <div key={i} className="leading-relaxed">
-                <strong className="font-bold text-amber-700 dark:text-amber-300">
-                  Tầng {i + 1}:{' '}
-                </strong>
-                <span dangerouslySetInnerHTML={{ __html: formatInlineGapHint(h) }} />
-              </div>
-            ))}
-          </motion.div>
-        )}
-      </AnimatePresence>
-
-      {hints.length > 0 && hintsCollapsed && (
-        <button
-          type="button"
-          onClick={() => {
-            SFX.tap();
-            setHintsCollapsed(false);
-          }}
-          className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-700 dark:text-amber-300 hover:underline cursor-pointer self-start"
-        >
-          <Lightbulb className="w-3.5 h-3.5 text-amber-500" />
-          Hiện lại {hints.length} gợi ý đã mở
-        </button>
-      )}
 
       <div className="space-y-2.5">
         {card.options.map((opt, idx) => {
@@ -243,6 +296,29 @@ export function QuizCardView({ card, quizRecord, hintLevel, onAnswer }: QuizCard
               className="text-[var(--ink)]"
               dangerouslySetInnerHTML={{ __html: card.explain }}
             />
+            {quizRecord.ok && autoAdvancing && (
+              <div className="pt-1.5 space-y-1.5">
+                <div className="flex items-center justify-between text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
+                  <span>Tự động chuyển tiếp…</span>
+                  <button
+                    type="button"
+                    onClick={() => onCancelAutoAdvance?.()}
+                    className="underline cursor-pointer"
+                  >
+                    Ở lại xem
+                  </button>
+                </div>
+                <div className="w-full h-1 rounded-full bg-emerald-500/20 overflow-hidden">
+                  <motion.div
+                    initial={{ scaleX: 0 }}
+                    animate={{ scaleX: 1 }}
+                    transition={{ duration: autoAdvanceMs / 1000, ease: 'linear' }}
+                    style={{ transformOrigin: 'left center' }}
+                    className="w-full h-full bg-emerald-500 rounded-full"
+                  />
+                </div>
+              </div>
+            )}
           </motion.div>
         )}
       </AnimatePresence>

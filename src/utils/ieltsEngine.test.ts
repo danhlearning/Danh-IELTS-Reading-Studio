@@ -6,6 +6,7 @@ import {
   computeCourseStats,
   createDefaultState,
   evaluateAnswer,
+  extractOptionKey,
   extractPassageCitation,
   findNextPracticeQuestionIndex,
   isValidEnglishSelection,
@@ -14,6 +15,7 @@ import {
   resolveAiDictEntry,
   touchStreak,
 } from './ieltsEngine';
+import { STAGES } from '../data/curriculum';
 import type { PassageParagraph, PracticeQuestion } from '../types/ielts';
 
 test('evaluateAnswer enforces TFNG vs YES/NO rule and exact match', () => {
@@ -239,3 +241,57 @@ test('mergeLocalAndCloudState unions completed stages, answers, vocab, and retai
   assert.equal(merged.bestCombo, 5);
   assert.equal(merged.streak, 6);
 });
+
+test('extractOptionKey handles letters, bare letters, and multi-character Roman numerals', () => {
+  assert.equal(extractOptionKey('A. Option one'), 'A');
+  assert.equal(extractOptionKey('D'), 'D');
+  assert.equal(extractOptionKey('i. Facing local opposition'), 'i');
+  assert.equal(extractOptionKey('iii. Winners and losers'), 'iii');
+  assert.equal(extractOptionKey('vii. North America learns from Europe'), 'vii');
+});
+
+test('all curriculum stages have unique question IDs, valid passage citations, and grade cleanly', () => {
+  const seenStageIds = new Set<string>();
+  const seenQuestionIds = new Set<string>();
+  let totalPracticePassages = 0;
+  let totalQuestions = 0;
+
+  for (const stage of STAGES) {
+    assert.equal(seenStageIds.has(stage.id), false, `Duplicate stage id: ${stage.id}`);
+    seenStageIds.add(stage.id);
+
+    for (const card of stage.cards) {
+      if (card.type !== 'practice') continue;
+      totalPracticePassages++;
+      for (const q of card.questions) {
+        totalQuestions++;
+        assert.equal(seenQuestionIds.has(q.id), false, `Duplicate question id: ${q.id}`);
+        seenQuestionIds.add(q.id);
+
+        const cite = extractPassageCitation(card.passage, q.ev);
+        assert.ok(cite, `Missing citation mark data-ev="${q.ev}" in stage ${stage.id} question ${q.id}`);
+
+        if (q.type === 'mc') {
+          assert.ok(q.options && q.options.length > 0, `Missing options on MC question ${q.id}`);
+          const keys = q.options.map(extractOptionKey).map((k) => k.toUpperCase());
+          assert.ok(
+            q.ans.every((a) => keys.includes(a.toUpperCase())),
+            `MC answer ${q.ans.join(',')} not found in option keys [${keys.join(',')}] for ${q.id}`
+          );
+        }
+
+        const evalRes = evaluateAnswer(card, q, q.ans[0]);
+        assert.equal(
+          evalRes.ok,
+          true,
+          `Canonical answer "${q.ans[0]}" failed evaluation on ${q.id}: ${evalRes.diag || ''}`
+        );
+      }
+    }
+  }
+
+  assert.equal(STAGES.length, 22);
+  assert.equal(totalPracticePassages, 16);
+  assert.equal(totalQuestions, 134);
+});
+

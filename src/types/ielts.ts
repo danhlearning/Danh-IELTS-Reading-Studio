@@ -91,6 +91,7 @@ export interface Stage {
   title: string;
   xp: number;
   isBoss?: boolean;
+  passageNumber?: 1 | 2 | 3;
   cards: StageCard[];
 }
 

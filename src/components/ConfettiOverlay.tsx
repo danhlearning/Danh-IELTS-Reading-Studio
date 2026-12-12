@@ -48,9 +48,17 @@ export function ConfettiOverlay() {
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
+    let viewW = window.innerWidth;
+    let viewH = window.innerHeight;
     const resize = () => {
-      canvas.width = window.innerWidth;
-      canvas.height = window.innerHeight;
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      viewW = window.innerWidth;
+      viewH = window.innerHeight;
+      canvas.width = Math.floor(viewW * dpr);
+      canvas.height = Math.floor(viewH * dpr);
+      canvas.style.width = `${viewW}px`;
+      canvas.style.height = `${viewH}px`;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     };
     resize();
     window.addEventListener('resize', resize);
@@ -58,7 +66,7 @@ export function ConfettiOverlay() {
     const colors = ['#007AFF', '#10B981', '#F59E0B', '#38BDF8', '#8B5CF6', '#FB7185'];
 
     const loop = () => {
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.clearRect(0, 0, viewW, viewH);
       const next: Particle[] = [];
       for (const p of particlesRef.current) {
         p.x += p.vx;
@@ -67,7 +75,7 @@ export function ConfettiOverlay() {
         p.vx *= 0.985;
         p.rot += p.vr;
         p.life -= 0.016;
-        if (p.life > 0 && p.y < canvas.height + 30) {
+        if (p.life > 0 && p.y < viewH + 30) {
           ctx.save();
           ctx.globalAlpha = Math.max(0, Math.min(1, p.life));
           ctx.translate(p.x, p.y);
