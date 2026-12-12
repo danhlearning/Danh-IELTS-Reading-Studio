@@ -1,0 +1,146 @@
+{
+  "entities": {
+    "UserProgress": {
+      "title": "UserProgress",
+      "description": "Cloud-synced IELTS Reading study progress, streaks, saved vocabulary, highlights, and keyword notebook owned by a verified Google account.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owner",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "User display name from Google profile",
+          "maxLength": 120
+        },
+        "stageId": {
+          "type": "string",
+          "description": "Current active stage identifier",
+          "minLength": 1,
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "cardIdx": {
+          "type": "integer",
+          "description": "Current card index within the active stage"
+        },
+        "practiceQIdx": {
+          "type": "object",
+          "description": "Map of stageId to active practice question index"
+        },
+        "completedStages": {
+          "type": "array",
+          "description": "List of completed stage IDs (max 32)"
+        },
+        "answers": {
+          "type": "object",
+          "description": "Map of question ID to answer record"
+        },
+        "quizDone": {
+          "type": "object",
+          "description": "Map of quiz card key to quiz completion record"
+        },
+        "combo": {
+          "type": "integer",
+          "description": "Current consecutive correct answers streak"
+        },
+        "bestCombo": {
+          "type": "integer",
+          "description": "Highest consecutive correct answers streak achieved"
+        },
+        "streak": {
+          "type": "integer",
+          "description": "Current consecutive study days streak"
+        },
+        "lastDate": {
+          "type": "string",
+          "description": "Last active study date in YYYY-MM-DD format",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "sound": {
+          "type": "boolean",
+          "description": "Whether Web Audio SFX is enabled"
+        },
+        "showTips": {
+          "type": "boolean",
+          "description": "Whether inline study tips banners are visible"
+        },
+        "bandGoal": {
+          "type": "string",
+          "description": "Target IELTS band timing preset",
+          "enum": ["5.0-5.5", "6.0-7.0", "7.5+"],
+          "maxLength": 16
+        },
+        "theme": {
+          "type": "string",
+          "description": "Preferred UI color theme",
+          "enum": ["light", "dark"],
+          "maxLength": 16
+        },
+        "passageFontSize": {
+          "type": "integer",
+          "description": "Passage font size in pixels (13 to 20)"
+        },
+        "passageHighlights": {
+          "type": "object",
+          "description": "Map of stageId to user highlighted phrases"
+        },
+        "keywords": {
+          "type": "array",
+          "description": "Keyword table notebook entries (max 200)"
+        },
+        "savedVocab": {
+          "type": "array",
+          "description": "Saved IELTS vocabulary items (max 500)"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when user progress document was created"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when user progress document was last updated"
+        }
+      },
+      "required": [
+        "ownerId",
+        "stageId",
+        "cardIdx",
+        "practiceQIdx",
+        "completedStages",
+        "answers",
+        "quizDone",
+        "combo",
+        "bestCombo",
+        "streak",
+        "lastDate",
+        "sound",
+        "showTips",
+        "bandGoal",
+        "theme",
+        "passageFontSize",
+        "passageHighlights",
+        "keywords",
+        "savedVocab",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": {
+        "$ref": "#/entities/UserProgress"
+      },
+      "description": "Owner-private study progress document synced across devices for Google-authenticated users."
+    }
+  }
+}

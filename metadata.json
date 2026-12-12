@@ -1,0 +1,8 @@
+{
+  "name": "IELTS Reading Quest • Cô Giáo IELTS Thanh Loan",
+  "description": "Ứng dụng học và luyện IELTS Reading tương tác tối ưu cho điện thoại, máy tính bảng và laptop: lộ trình 16 chặng, 8 bài đọc chuẩn sách, chấm thông minh, soi dẫn chứng trực tiếp, từ điển AI offline >1.080 từ và mini-game luyện từ vựng.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
